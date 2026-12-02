@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -24,9 +25,11 @@ import com.jonkryl.sumpath.ads.BannerController
 import com.jonkryl.sumpath.core.Difficulty
 import com.jonkryl.sumpath.core.GameSession
 import com.jonkryl.sumpath.core.MoveResult
-import com.jonkryl.sumpath.core.PathError
+import com.jonkryl.sumpath.core.PracticePuzzles
 import com.jonkryl.sumpath.core.PuzzleGenerator
 import com.jonkryl.sumpath.core.PuzzleSeeds
+import com.jonkryl.sumpath.core.PuzzleSolver
+import com.jonkryl.sumpath.core.RouteHintStatus
 import com.jonkryl.sumpath.core.SessionSnapshot
 import com.jonkryl.sumpath.core.SessionStatus
 import com.jonkryl.sumpath.core.Tutorial
@@ -52,11 +55,17 @@ class MainActivity : Activity() {
     private lateinit var restartButton: Button
     private lateinit var nextButton: Button
     private lateinit var difficultyButton: Button
+    private var hintButton: Button? = null
+    private lateinit var undoFinishButton: Button
     private val tabs = mutableMapOf<String, Button>()
     private val worker = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var generation: Future<*>? = null
     private var generationToken = 0
+    private var hintGeneration: Future<*>? = null
+    private var hintRequest = 0
+    private var hintCell: Int? = null
+    private var hintText: String? = null
     private var session: GameSession? = null
     private var mode = "learn"
     private var levelNumber = 1
@@ -109,7 +118,7 @@ class MainActivity : Activity() {
         adArea.addView(host, matchWrap())
         root.addView(adArea, matchWrap())
         setContentView(root)
-        selectMode(store.selectedMode.takeIf { it in listOf("play", "daily", "learn") } ?: "learn")
+        selectMode(store.selectedMode.takeIf { it in listOf("play", "daily", "learn", "practice") } ?: "learn")
         banner.attach(host)
     }
 
@@ -130,6 +139,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         generationToken++
         generation?.cancel(true)
+        clearHint()
         worker.shutdownNow()
         mainHandler.removeCallbacksAndMessages(null)
         if (::banner.isInitialized) banner.destroy()
@@ -160,25 +170,32 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun selectMode(selected: String, difficulty: Difficulty = store.selectedDifficulty, fresh: Boolean = false) {
+    private fun selectMode(
+        selected: String,
+        difficulty: Difficulty = store.selectedDifficulty,
+        fresh: Boolean = false,
+        practiceNumber: Int = store.practiceNumber,
+    ) {
         persist()
+        clearHint()
         dailyDate = today()
         mode = selected
         val chosenDifficulty = when (selected) {
-            "learn" -> Difficulty.EASY
+            "learn", "practice" -> Difficulty.EASY
             "daily" -> Difficulty.HARD
             else -> difficulty
         }
-        levelNumber = store.number(chosenDifficulty)
+        levelNumber = if (selected == "practice") practiceNumber.coerceIn(1, store.lastAvailablePractice)
+            else store.number(chosenDifficulty)
         if (fresh && mode == "play") levelNumber++
-        val restored = if (fresh) null else store.saved(mode, chosenDifficulty, dailyDate)
+        val restored = if (fresh) null else store.saved(mode, chosenDifficulty, dailyDate, levelNumber)
         if (restored != null) {
             session = restored
             render()
             persist()
             return
         }
-        val wasCorrupt = !fresh && store.hasSaved(mode, chosenDifficulty, dailyDate)
+        val wasCorrupt = !fresh && store.hasSaved(mode, chosenDifficulty, dailyDate, levelNumber)
         prepare(chosenDifficulty, wasCorrupt)
     }
 
@@ -191,10 +208,14 @@ class MainActivity : Activity() {
         val seed = if (mode == "daily") PuzzleSeeds.dailySeed(dailyDate)
             else PuzzleSeeds.levelSeed(difficulty, levelNumber)
         val requestedMode = mode
+        val requestedNumber = levelNumber
         generation = worker.submit {
             val result = runCatching {
-                if (requestedMode == "learn") GameSession(Tutorial.puzzle)
-                else GameSession(PuzzleGenerator.generate(seed, difficulty).puzzle)
+                when (requestedMode) {
+                    "learn" -> GameSession(Tutorial.puzzle)
+                    "practice" -> GameSession(PracticePuzzles.levels[requestedNumber - 1])
+                    else -> GameSession(PuzzleGenerator.generate(seed, difficulty).puzzle)
+                }
             }
             mainHandler.post {
                 if (token != generationToken || isDestroyed || isFinishing) return@post
@@ -211,6 +232,7 @@ class MainActivity : Activity() {
 
     private fun render() {
         content.removeAllViews()
+        hintButton = null
         tabs.forEach { (key, tab) ->
             tab.background = shape(if (key == mode) ink else Color.WHITE)
             tab.setTextColor(if (key == mode) Color.WHITE else ink)
@@ -224,7 +246,7 @@ class MainActivity : Activity() {
             })
             if (!loading) content.addView(button(getString(R.string.new_puzzle), R.id.next_button, teal, Color.WHITE).apply {
                 setOnClickListener { prepare(when (mode) {
-                    "learn" -> Difficulty.EASY
+                    "learn", "practice" -> Difficulty.EASY
                     "daily" -> Difficulty.HARD
                     else -> store.selectedDifficulty
                 }, false) }
@@ -249,6 +271,20 @@ class MainActivity : Activity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         content.addView(message, matchWrap().apply { bottomMargin = dp(10) })
+        undoFinishButton = button(getString(R.string.undo_finish), R.id.undo_finish, mint, ink).apply {
+            setOnClickListener { undoMove(current) }
+        }
+        content.addView(undoFinishButton, matchWrap())
+        if (mode != "learn") {
+            if (store.tutorialComplete) content.addView(CheckBox(this).apply {
+                id = R.id.sum_previews
+                setText(R.string.sum_previews)
+                setTextColor(ink)
+                isChecked = store.sumPreviews
+                minHeight = dp(48)
+                setOnCheckedChangeListener { _, checked -> store.sumPreviews = checked; updateRoute() }
+            }, matchWrap())
+        }
         board = PuzzleBoard(this)
         content.addView(board, matchWrap().apply { gravity = Gravity.CENTER_HORIZONTAL })
         content.addView(text(getString(R.string.legend), 12f, muted).apply {
@@ -257,22 +293,38 @@ class MainActivity : Activity() {
         })
         val actions = row()
         undoButton = button(getString(R.string.undo), R.id.undo_button, Color.WHITE, ink).apply {
-            setOnClickListener { current.undo(); persist(); updateRoute() }
+            setOnClickListener { undoMove(current) }
         }
         restartButton = button(getString(R.string.restart), R.id.restart_button, Color.WHITE, ink).apply {
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity).setTitle(R.string.restart_title).setMessage(R.string.restart_body)
-                    .setPositiveButton(R.string.restart) { _, _ -> current.reset(); persist(); updateRoute() }
+                    .setPositiveButton(R.string.restart) { _, _ ->
+                        clearHint()
+                        current.reset()
+                        persist()
+                        updateRoute()
+                    }
                     .setNegativeButton(R.string.cancel, null).show()
             }
         }
         actions.addView(undoButton, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
         actions.addView(restartButton, LinearLayout.LayoutParams(0, -2, 1f))
         content.addView(actions, matchWrap())
+        if (mode != "learn") {
+            hintButton = button(getString(R.string.route_hint), R.id.route_hint, Color.WHITE, ink).apply {
+                setOnClickListener { requestHint(current) }
+                content.addView(this, matchWrap().apply { topMargin = dp(4) })
+            }
+        }
         nextButton = button(getString(R.string.new_puzzle), R.id.next_button, teal, Color.WHITE).apply {
             setOnClickListener {
                 when (mode) {
-                    "learn", "daily" -> selectMode("play", Difficulty.EASY)
+                    "learn" -> if (current.status == SessionStatus.WON) selectMode("practice")
+                        else selectMode("play", Difficulty.EASY)
+                    "daily" -> selectMode("play", Difficulty.EASY)
+                    "practice" -> if (levelNumber < PracticePuzzles.levels.size) {
+                        selectMode("practice", practiceNumber = levelNumber + 1)
+                    } else selectMode("play", Difficulty.EASY)
                     else -> {
                         if (current.path.size > 1 && current.status != SessionStatus.WON) {
                             AlertDialog.Builder(this@MainActivity).setTitle(R.string.new_title).setMessage(R.string.new_body)
@@ -288,6 +340,11 @@ class MainActivity : Activity() {
             setOnClickListener { showDifficulty() }
         }
         if (mode == "play") content.addView(difficultyButton, matchWrap().apply { topMargin = dp(4) })
+        if (mode == "practice" || (mode == "play" && store.tutorialComplete)) {
+            content.addView(button(getString(R.string.practice_levels), R.id.practice_levels, cream, ink).apply {
+                setOnClickListener { showPracticeLevels() }
+            }, matchWrap().apply { topMargin = dp(4) })
+        }
         progressText = text(getString(R.string.progress_value, store.solvedCount), 13f, muted).apply {
             id = R.id.progress
             gravity = Gravity.CENTER
@@ -310,29 +367,47 @@ class MainActivity : Activity() {
         restartButton.isEnabled = current.canUndo
         restartButton.alpha = if (current.canUndo) 1f else .45f
         val won = current.status == SessionStatus.WON
-        nextButton.text = getString(if (mode != "play") R.string.play_tab else if (won) R.string.next_puzzle else R.string.new_puzzle)
+        val finish = current.finishDiagnostic
+        undoFinishButton.visibility = if (finish != null) View.VISIBLE else View.GONE
+        nextButton.visibility = if (mode != "practice" || won) View.VISIBLE else View.GONE
+        nextButton.text = getString(when {
+            mode == "learn" && won -> R.string.practice_levels
+            mode == "practice" && levelNumber < PracticePuzzles.levels.size -> R.string.next_puzzle
+            mode != "play" -> R.string.play_tab
+            won -> R.string.next_puzzle
+            else -> R.string.new_puzzle
+        })
+        hintButton?.isEnabled = !won && finish == null && hintGeneration == null
         progressText.text = getString(R.string.progress_value, store.solvedCount)
         val guided = guidedNext(current)
-        message.text = when {
+        message.text = hintText ?: when {
             won && mode == "learn" -> getString(R.string.tutorial_done)
             won && mode == "daily" -> getString(R.string.daily_completed)
             won -> getString(R.string.won) + "\n" + getString(R.string.won_body)
-            current.status == SessionStatus.INCORRECT_FINISH -> getString(
-                if (current.validation.error == PathError.MISSING_KEYS) R.string.wrong_finish_keys else R.string.wrong_finish_sum,
-                if (current.validation.error == PathError.MISSING_KEYS) current.puzzle.keyCount else current.puzzle.targetSum)
+            finish != null -> {
+                val sumResult = when {
+                    finish.targetDifference > 0 -> getString(R.string.remaining, finish.targetDifference)
+                    finish.targetDifference < 0 -> getString(R.string.over_target, -finish.targetDifference)
+                    else -> getString(R.string.finish_exact_sum)
+                }
+                getString(R.string.finish_diagnostic, sumResult, finish.remainingKeys)
+            }
             mode == "learn" && guided == null -> getString(R.string.tutorial_free)
             mode == "learn" && current.path.size == 1 -> getString(R.string.tutorial_intro)
             mode == "learn" && current.puzzle.cells[guided!!].key -> getString(R.string.tutorial_key)
             mode == "learn" && guided == current.puzzle.finish -> getString(R.string.tutorial_finish)
             mode == "learn" -> getString(R.string.tutorial_add)
             current.puzzle.neighbors(current.lastCell).all { it in current.path } -> getString(R.string.path_dead_end)
+            mode == "practice" -> getString(practicePrompt(levelNumber))
             mode == "daily" -> getString(R.string.daily_description)
             else -> getString(R.string.path_prompt)
         }
         message.background = shape(if (won) mint else if (mode == "learn") amber else Color.WHITE)
-        board.display(current.puzzle, current.path, guided) { index ->
+        val previews = if (mode != "learn" && store.tutorialComplete && store.sumPreviews) current.movePreviews() else emptyList()
+        board.display(current.puzzle, current.path, guided ?: hintCell, previews) { index ->
             when (current.attemptMove(index)) {
                 MoveResult.ADDED, MoveResult.WON, MoveResult.FINISHED_INCORRECT -> {
+                    clearHint()
                     persist()
                     updateRoute()
                     board.announceForAccessibility(sumText.text.toString() + "; " + keyText.text.toString())
@@ -342,6 +417,46 @@ class MainActivity : Activity() {
                 else -> reject(R.string.rejected_adjacent)
             }
         }
+    }
+    private fun undoMove(current: GameSession) {
+        clearHint()
+        current.undo()
+        persist()
+        updateRoute()
+    }
+
+    private fun clearHint() {
+        hintRequest++
+        hintGeneration?.cancel(true)
+        hintGeneration = null
+        hintCell = null
+        hintText = null
+    }
+
+    private fun requestHint(current: GameSession) {
+        clearHint()
+        val path = current.path.toList()
+        val token = hintRequest
+        hintText = getString(R.string.hint_loading)
+        hintGeneration = worker.submit {
+            val hint = PuzzleSolver.nextHint(current.puzzle, path, cancelled = { Thread.currentThread().isInterrupted })
+            mainHandler.post {
+                if (token != hintRequest || current !== session || path != current.path || isDestroyed || isFinishing) return@post
+                hintGeneration = null
+                hintCell = hint.cell
+                hintText = when (hint.status) {
+                    RouteHintStatus.MOVE -> hint.cell?.let { cell ->
+                        getString(R.string.hint_next, cell / current.puzzle.size + 1, cell % current.puzzle.size + 1)
+                    }
+                    RouteHintStatus.BACKTRACK -> getString(R.string.hint_backtrack, hint.stepsToUndo)
+                    RouteHintStatus.NO_SOLUTION -> getString(R.string.hint_no_solution)
+                    RouteHintStatus.LIMIT_REACHED -> getString(R.string.hint_limit)
+                    else -> null
+                }
+                updateRoute()
+            }
+        }
+        updateRoute()
     }
     private fun guidedNext(current: GameSession): Int? {
         if (mode != "learn" || current.status == SessionStatus.WON) return null
@@ -354,12 +469,31 @@ class MainActivity : Activity() {
     }
     private fun persist() {
         val current = session ?: return
-        if (!store.save(mode, current, levelNumber, dailyDate)) Toast.makeText(this, R.string.save_error, Toast.LENGTH_LONG).show()
+        if (store.save(mode, current, levelNumber, dailyDate)) PuzzleAnalytics.flush(store)
+        else Toast.makeText(this, R.string.save_error, Toast.LENGTH_LONG).show()
     }
     private fun levelTitle(current: GameSession) = when (mode) {
         "learn" -> getString(R.string.tutorial_title)
         "daily" -> getString(R.string.daily_title, dailyDate)
+        "practice" -> getString(R.string.practice_title, levelNumber, PracticePuzzles.levels.size)
         else -> getString(R.string.classic_title, getString(difficultyName(current.puzzle.difficulty)), levelNumber)
+    }
+    private fun practicePrompt(number: Int): Int = when (number) {
+        1 -> R.string.practice_branch
+        2 -> R.string.practice_dead_end
+        3 -> R.string.practice_keys
+        4 -> R.string.practice_extra_step
+        else -> R.string.practice_two_routes
+    }
+
+    private fun showPracticeLevels() {
+        val available = (1..store.lastAvailablePractice).toList()
+        val labels = available.map { number ->
+            getString(R.string.practice_title, number, PracticePuzzles.levels.size) + "\n" + getString(practicePrompt(number))
+        }
+        AlertDialog.Builder(this).setTitle(R.string.practice_levels).setItems(labels.toTypedArray()) { _, position ->
+            selectMode("practice", practiceNumber = available[position])
+        }.setNegativeButton(R.string.cancel, null).show()
     }
     private fun difficultyName(difficulty: Difficulty) = when (difficulty) {
         Difficulty.EASY -> R.string.easy

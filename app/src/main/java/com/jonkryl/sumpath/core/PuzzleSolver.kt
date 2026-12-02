@@ -14,12 +14,54 @@ data class SearchResult(
     val nodesVisited: Int
 )
 
+enum class RouteHintStatus { MOVE, BACKTRACK, FINISHED, NO_SOLUTION, LIMIT_REACHED, CANCELLED }
+
+data class RouteHint(
+    val status: RouteHintStatus,
+    val cell: Int? = null,
+    val stepsToUndo: Int = 0
+)
+
 /** A genuine simple-path DFS. Its node bound is deterministic; the optional deadline is a backstop. */
 object PuzzleSolver {
     fun solve(
         puzzle: Puzzle,
         budget: SearchBudget = SearchBudget(),
         cancelled: () -> Boolean = { Thread.currentThread().isInterrupted }
+    ): SearchResult = searchPrefixes(puzzle, listOf(puzzle.start), false, budget, cancelled)
+
+    /** Finds one move or the closest earlier choice that still admits a solution. */
+    fun nextHint(
+        puzzle: Puzzle,
+        path: List<Int>,
+        budget: SearchBudget = SearchBudget(),
+        cancelled: () -> Boolean = { Thread.currentThread().isInterrupted }
+    ): RouteHint {
+        require(PuzzleRules.validatePrefix(puzzle, path).valid) { "Invalid path for a hint" }
+        val result = searchPrefixes(puzzle, path, true, budget, cancelled)
+        return when (result.status) {
+            SearchStatus.SOLVED -> {
+                val solution = requireNotNull(result.solution)
+                val divergence = path.indices.firstOrNull { path[it] != solution.getOrNull(it) }
+                val nextCell = solution.getOrNull(path.size)
+                when {
+                    divergence != null -> RouteHint(RouteHintStatus.BACKTRACK, stepsToUndo = path.size - divergence)
+                    nextCell != null -> RouteHint(RouteHintStatus.MOVE, cell = nextCell)
+                    else -> RouteHint(RouteHintStatus.FINISHED)
+                }
+            }
+            SearchStatus.UNSOLVABLE -> RouteHint(RouteHintStatus.NO_SOLUTION)
+            SearchStatus.LIMIT_REACHED -> RouteHint(RouteHintStatus.LIMIT_REACHED)
+            SearchStatus.CANCELLED -> RouteHint(RouteHintStatus.CANCELLED)
+        }
+    }
+
+    private fun searchPrefixes(
+        puzzle: Puzzle,
+        path: List<Int>,
+        backtrack: Boolean,
+        budget: SearchBudget,
+        cancelled: () -> Boolean
     ): SearchResult {
         val count = puzzle.cells.size
         val neighbors = Array(count) { puzzle.neighbors(it).toIntArray() }
@@ -116,8 +158,21 @@ object PuzzleSolver {
             return false
         }
 
-        val startBit = 1L shl puzzle.start
-        search(puzzle.start, startBit, values[puzzle.start], keyMask and startBit, 1)
+        var length = path.size
+        var visited = 0L
+        var sum = 0
+        path.forEachIndexed { index, cell ->
+            route[index] = cell
+            visited = visited or (1L shl cell)
+            sum += values[cell]
+        }
+        do {
+            val current = route[length - 1]
+            if (search(current, visited, sum, keyMask and visited, length) || stopped != null) break
+            visited = visited and (1L shl current).inv()
+            sum -= values[current]
+            length--
+        } while (backtrack && length > 0)
         return SearchResult(
             if (solution != null) SearchStatus.SOLVED else stopped ?: SearchStatus.UNSOLVABLE,
             solution,

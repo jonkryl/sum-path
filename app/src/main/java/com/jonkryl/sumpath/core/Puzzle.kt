@@ -96,6 +96,18 @@ object PuzzleRules {
 
 enum class SessionStatus { IN_PROGRESS, WON, INCORRECT_FINISH }
 
+enum class RelativeToTarget { BELOW, EXACT, ABOVE }
+
+data class MovePreview(
+    val cell: Int,
+    val delta: Int,
+    val resultingSum: Int,
+    val relativeToTarget: RelativeToTarget
+)
+
+/** A positive difference means points are still needed; a negative one means overshoot. */
+data class FinishDiagnostic(val targetDifference: Int, val remainingKeys: Int)
+
 enum class MoveResult {
     ADDED, WON, FINISHED_INCORRECT,
     OUT_OF_BOUNDS, NOT_ADJACENT, ALREADY_VISITED, ALREADY_FINISHED
@@ -116,6 +128,28 @@ class GameSession(val puzzle: Puzzle, restoredPath: List<Int> = listOf(puzzle.st
         lastCell != puzzle.finish -> SessionStatus.IN_PROGRESS
         validation.valid -> SessionStatus.WON
         else -> SessionStatus.INCORRECT_FINISH
+    }
+    val finishDiagnostic: FinishDiagnostic? get() {
+        if (lastCell != puzzle.finish) return null
+        val difference = puzzle.targetSum - currentSum
+        val remainingKeys = puzzle.keyCount - collectedKeys
+        return if (difference == 0 && remainingKeys == 0) null
+        else FinishDiagnostic(difference, remainingKeys)
+    }
+
+    fun movePreviews(): List<MovePreview> {
+        if (lastCell == puzzle.finish) return emptyList()
+        val sum = currentSum
+        return puzzle.neighbors(lastCell).filterNot { it in steps }.map { cell ->
+            val delta = puzzle.cells[cell].value
+            val resultingSum = sum + delta
+            val relative = when {
+                resultingSum < puzzle.targetSum -> RelativeToTarget.BELOW
+                resultingSum == puzzle.targetSum -> RelativeToTarget.EXACT
+                else -> RelativeToTarget.ABOVE
+            }
+            MovePreview(cell, delta, resultingSum, relative)
+        }
     }
 
     fun attemptMove(index: Int): MoveResult {

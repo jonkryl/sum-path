@@ -11,7 +11,9 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import com.jonkryl.sumpath.core.MovePreview
 import com.jonkryl.sumpath.core.Puzzle
+import com.jonkryl.sumpath.core.RelativeToTarget
 import kotlin.math.min
 
 /** Equal square touch targets; labels fit using the platform's actual font scaling and layout. */
@@ -25,7 +27,7 @@ class PuzzleBoard(context: Context) : ViewGroup(context) {
     }
     init { setWillNotDraw(false); id = R.id.board }
 
-    fun display(board: Puzzle, route: List<Int>, guidedNext: Int?, onTap: (Int) -> Unit) {
+    fun display(board: Puzzle, route: List<Int>, guidedNext: Int?, previews: List<MovePreview>, onTap: (Int) -> Unit) {
         if (puzzle != board) {
             removeAllViews()
             board.cells.indices.forEach { index ->
@@ -41,11 +43,13 @@ class PuzzleBoard(context: Context) : ViewGroup(context) {
         path = route.toList()
         contentDescription = context.getString(R.string.board_description, board.size)
         val end = route.last()
+        val effects = previews.associateBy(MovePreview::cell)
         board.cells.forEachIndexed { index, cell ->
             val visited = route.indexOf(index)
             val adjacent = kotlin.math.abs(index / board.size - end / board.size) +
                 kotlin.math.abs(index % board.size - end % board.size) == 1
             val next = visited == -1 && adjacent && end != board.finish
+            val effect = effects[index]
             val marker = buildList {
                 if (index == board.start) add(context.getString(R.string.start_marker))
                 if (index == board.finish) add(context.getString(R.string.finish_marker))
@@ -58,9 +62,15 @@ class PuzzleBoard(context: Context) : ViewGroup(context) {
                 if (visited >= 0) append(context.getString(R.string.cell_visited, visited + 1))
                 if (index == end) append(context.getString(R.string.cell_current))
                 else if (next) append(context.getString(R.string.cell_next))
+                if (index == guidedNext) append(context.getString(R.string.cell_hint))
+                if (effect != null) append(context.getString(when (effect.relativeToTarget) {
+                    RelativeToTarget.BELOW -> R.string.cell_preview_below
+                    RelativeToTarget.EXACT -> R.string.cell_preview_exact
+                    RelativeToTarget.ABOVE -> R.string.cell_preview_above
+                }, effect.resultingSum))
             }
             (getChildAt(index) as CellView).show(cell.value, marker, visited + 1,
-                index == end, visited >= 0, next, index == guidedNext)
+                index == end, visited >= 0, next, index == guidedNext, effect)
             getChildAt(index).contentDescription = context.getString(R.string.cell_description,
                 index / board.size + 1, index % board.size + 1, cell.value, state)
             getChildAt(index).isSelected = visited >= 0
@@ -107,15 +117,22 @@ class PuzzleBoard(context: Context) : ViewGroup(context) {
         private val number = label(24f, true)
         private val marker = label(11f, true)
         private val step = label(9f, false)
+        private var showsPreview = false
         init {
             addView(number); addView(marker); addView(step)
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
             minimumWidth = dp(48); minimumHeight = dp(48)
         }
-        fun show(value: Int, badge: String, order: Int, current: Boolean, visited: Boolean, next: Boolean, guided: Boolean) {
+        fun show(value: Int, badge: String, order: Int, current: Boolean, visited: Boolean, next: Boolean,
+                 guided: Boolean, preview: MovePreview?) {
             number.text = value.toString()
             marker.text = badge
-            step.text = if (order > 0) order.toString() else ""
+            showsPreview = preview != null
+            step.text = when {
+                order > 0 -> order.toString()
+                preview != null -> "→${preview.resultingSum}"
+                else -> ""
+            }
             val ink = Color.rgb(24, 45, 70)
             val teal = Color.rgb(23, 109, 120)
             val fill = when { current -> teal; visited -> Color.rgb(213, 234, 224); else -> Color.WHITE }
@@ -126,7 +143,13 @@ class PuzzleBoard(context: Context) : ViewGroup(context) {
                 setStroke(dp(if (guided || current) 3 else 1), border)
             }
             val textColor = if (current) Color.WHITE else ink
-            number.setTextColor(textColor); marker.setTextColor(textColor); step.setTextColor(textColor)
+            number.setTextColor(textColor)
+            marker.setTextColor(textColor)
+            step.setTextColor(when (preview?.relativeToTarget) {
+                RelativeToTarget.EXACT -> teal
+                RelativeToTarget.ABOVE -> Color.rgb(156, 66, 31)
+                else -> textColor
+            })
         }
         private fun label(size: Float, bold: Boolean) = TextView(context).apply {
             textSize = size
@@ -143,7 +166,7 @@ class PuzzleBoard(context: Context) : ViewGroup(context) {
             val textWidth = w - dp(8)
             fitAndMeasure(number, 24f, textWidth, (h * .51f).toInt())
             fitAndMeasure(marker, 11f, textWidth, (h * .24f).toInt())
-            fitAndMeasure(step, 9f, (w * .30f).toInt(), (h * .21f).toInt())
+            fitAndMeasure(step, 9f, (w * if (showsPreview) .60f else .30f).toInt(), (h * .21f).toInt())
         }
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
             val x = dp(4)

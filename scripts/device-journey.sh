@@ -293,7 +293,7 @@ PY
 }
 
 # Repository persistence tests use an isolated directory. The journey saves a real puzzle in the app's files.
-run_instrumentation ci-artifacts/01-puzzle-journey.txt -e notClass com.jonkryl.sumpath.RestartPersistenceTest,com.jonkryl.sumpath.LargeFontAccessibilityTest
+run_instrumentation ci-artifacts/01-puzzle-journey.txt -e notClass com.jonkryl.sumpath.RestartPersistenceTest,com.jonkryl.sumpath.LargeFontAccessibilityTest,com.jonkryl.sumpath.BacklogJourneysTest
 adb shell am force-stop com.jonkryl.sumpath
 # A second instrumentation invocation creates a fresh application process and reads the saved puzzle.
 run_instrumentation ci-artifacts/02-process-restart.txt -e class com.jonkryl.sumpath.RestartPersistenceTest
@@ -310,5 +310,9 @@ if [ "$device_api" -ge 24 ]; then
     font_scale_changed=false
 fi
 adb pull /sdcard/Android/data/com.jonkryl.sumpath/files/screenshots ci-artifacts/screenshots
+# The backlog scenarios reset their own practice and analytics state after the original persistence checks.
+adb shell am force-stop com.jonkryl.sumpath
+run_instrumentation ci-artifacts/04-starter-hints-analytics.txt -e class com.jonkryl.sumpath.BacklogJourneysTest
+adb pull /sdcard/Android/data/com.jonkryl.sumpath/files/local-puzzle-event-proof.json ci-artifacts/local-puzzle-event-proof.json
 adb shell dumpsys package com.jonkryl.sumpath > ci-artifacts/package.txt
 adb logcat -d -v threadtime > ci-artifacts/logcat.txt
