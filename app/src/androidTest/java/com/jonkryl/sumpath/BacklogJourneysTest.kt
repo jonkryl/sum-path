@@ -2,6 +2,7 @@ package com.jonkryl.sumpath
 
 import android.os.SystemClock
 import android.view.View
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
@@ -13,6 +14,9 @@ import androidx.test.espresso.matcher.ViewMatchers.isNotChecked
 import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiScrollable
+import androidx.test.uiautomator.UiSelector
 import com.jonkryl.sumpath.core.Cell
 import com.jonkryl.sumpath.core.Difficulty
 import com.jonkryl.sumpath.core.GameSession
@@ -66,7 +70,7 @@ class BacklogJourneysTest {
             assertEquals(1, store.lastAvailablePractice)
             verifyCount(2)
 
-            tap(R.id.next_button)
+            tapNextPuzzle()
             val starter = awaitPuzzle(scenario)
             assertMode(scenario, "practice")
             assertEquals(PracticePuzzles.levels.first(), starter.puzzle)
@@ -84,7 +88,7 @@ class BacklogJourneysTest {
             assertEquals(solved, awaitPuzzle(scenario))
             verifyCount(4)
 
-            tap(R.id.next_button)
+            tapNextPuzzle()
             assertEquals(PracticePuzzles.levels[1], awaitPuzzle(scenario).puzzle)
             tapCell(1)
             val second = awaitPuzzle(scenario)
@@ -126,7 +130,7 @@ class BacklogJourneysTest {
                         })
                     } else {
                         assertTrue("Expected projected sum for square $index",
-                            description.contains(context.getString(effect, 6 + cell.value).trim()))
+                            description.contains(" " + context.getString(effect, 6 + cell.value).trim()))
                     }
                 }
             }
@@ -145,7 +149,7 @@ class BacklogJourneysTest {
             tap(R.id.route_hint)
             awaitMessage(scenario, context.getString(R.string.hint_next, 1, 3))
             scenario.onActivity { activity ->
-                val hint = context.getString(R.string.cell_hint).trim()
+                val hint = " " + context.getString(R.string.cell_hint).trim()
                 for (index in puzzle.cells.indices) {
                     val description = activity.findViewById<View>(PuzzleBoard.cellIds[index]).contentDescription.toString()
                     assertEquals("Only the chosen next cell is suggested", index == 2, description.contains(hint))
@@ -199,6 +203,17 @@ class BacklogJourneysTest {
             }))
             .put("checkpoints", JSONArray(observed.map { JSONArray(it) }))
             .toString(2))
+    }
+
+    private fun tapNextPuzzle() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val scroller = UiScrollable(UiSelector().className(ScrollView::class.java.name).scrollable(true))
+        scroller.setAsVerticalList()
+        scroller.scrollToEnd(5)
+        val name = context.resources.getResourceName(R.id.next_button)
+        val next = device.findObject(UiSelector().resourceId(name))
+        assertTrue("Next puzzle is reachable after a real scroll", next.exists() && next.isEnabled && next.click())
     }
 
     private fun tap(id: Int) {
