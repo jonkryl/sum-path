@@ -25,8 +25,8 @@ grep -q "package: name='com.jonkryl.sumpath' versionCode='${VERSION_CODE}'" rele
 grep -q "sdkVersion:'24'" release-output/package.txt
 grep -q "targetSdkVersion:'36'" release-output/package.txt
 "$build_tools/aapt" dump xmltree "$apk" AndroidManifest.xml > release-output/merged-manifest.txt
-if grep -q 'com.google.android.gms.permission.AD_ID' release-output/merged-manifest.txt; then
-    echo 'The release unexpectedly requests advertising ID access' >&2
+if ! grep -q 'com.google.android.gms.permission.AD_ID' release-output/merged-manifest.txt; then
+    echo 'Missing advertising ID permission declared in Google Play' >&2
     exit 1
 fi
 keytool -list -v -keystore "$KEYSTORE_FILE" -alias "$KEY_ALIAS" -storepass:env KEYSTORE_PASSWORD > "$RUNNER_TEMP/expected-certificate.txt"

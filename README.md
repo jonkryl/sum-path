@@ -16,7 +16,7 @@ The first launch opens an authored, step-by-step tutorial. Play offers First ste
 
 ## Advertising and privacy
 
-Yandex Mobile Ads8.5.0, isolated bottom banner only. Debug uses the SDK demo banner. Release requires this product's real `R-M` through `YANDEX_BANNER_ID`; missing/demo IDs prevent release building. The SDK initializes only after persisted consent (defaultfalse), location trackingfalse and app-ad analytics reportingfalse are configured. Both personalization choices retain ad requests. AD_ID permission is removed. Errors/no-fill do not change puzzles; retries use15s/45s/5min cooldown with one inflight request and stop in background. Ad placement has its own footer, separated from game actions.
+Yandex Mobile Ads8.5.0, isolated bottom banner only. Debug uses the SDK demo banner. Release requires this product's real `R-M` through `YANDEX_BANNER_ID`; missing/demo IDs prevent release building. The SDK initializes only after persisted consent (defaultfalse), location trackingfalse and app-ad analytics reportingfalse are configured. Both personalization choices retain ad requests. The merged manifest requests AD_ID for advertising. AppMetrica disables advertising-identifier collection. Errors/no-fill do not change puzzles; retries use15s/45s/5min cooldown with one inflight request and stop in background. Ad placement has its own footer, separated from game actions.
 
 Privacy source: `docs/privacy/index.html`. Intended public URL: https://jonkryl.github.io/sum-path/privacy/ . Public Play and app-level RSYA activation must be verified separately; a GitHub release or active ad block does not establish public production or paid serving.
 
