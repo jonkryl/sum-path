@@ -55,20 +55,20 @@ class PuzzleBoard(context: Context) : ViewGroup(context) {
                 if (index == board.finish) add(context.getString(R.string.finish_marker))
                 if (cell.key) add(context.getString(R.string.key_marker))
             }.joinToString(" ")
-            val state = buildString {
-                if (index == board.start) append(context.getString(R.string.cell_start))
-                if (index == board.finish) append(context.getString(R.string.cell_finish))
-                if (cell.key) append(context.getString(R.string.cell_key))
-                if (visited >= 0) append(context.getString(R.string.cell_visited, visited + 1))
-                if (index == end) append(context.getString(R.string.cell_current))
-                else if (next) append(context.getString(R.string.cell_next))
-                if (index == guidedNext) append(context.getString(R.string.cell_hint))
-                if (effect != null) append(context.getString(when (effect.relativeToTarget) {
+            val state = buildList {
+                if (index == board.start) add(context.getString(R.string.cell_start))
+                if (index == board.finish) add(context.getString(R.string.cell_finish))
+                if (cell.key) add(context.getString(R.string.cell_key))
+                if (visited >= 0) add(context.getString(R.string.cell_visited, visited + 1))
+                if (index == end) add(context.getString(R.string.cell_current))
+                else if (next) add(context.getString(R.string.cell_next))
+                if (index == guidedNext) add(context.getString(R.string.cell_hint))
+                if (effect != null) add(context.getString(when (effect.relativeToTarget) {
                     RelativeToTarget.BELOW -> R.string.cell_preview_below
                     RelativeToTarget.EXACT -> R.string.cell_preview_exact
                     RelativeToTarget.ABOVE -> R.string.cell_preview_above
                 }, effect.resultingSum))
-            }
+            }.joinToString(" ") { it.trim() }
             (getChildAt(index) as CellView).show(cell.value, marker, visited + 1,
                 index == end, visited >= 0, next, index == guidedNext, effect)
             getChildAt(index).contentDescription = context.getString(R.string.cell_description,
